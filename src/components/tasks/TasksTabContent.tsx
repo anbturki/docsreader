@@ -86,6 +86,7 @@ export function TasksTabContent({
                 reloadSignal={refreshSignal}
                 onOpenFull={navigate}
                 onNavigate={navigate}
+                onSelectTask={setSelectedPath}
                 onChanged={refresh}
                 onClose={() => setSelectedPath(undefined)}
               />

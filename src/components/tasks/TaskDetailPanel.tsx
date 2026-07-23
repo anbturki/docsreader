@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
-import { Maximize2, X } from "lucide-react";
+import { ChevronUp, Maximize2, X } from "lucide-react";
 
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MarkdownViewer } from "@/components/viewer/MarkdownViewer";
 import { TaskHeader } from "@/components/document/TaskHeader";
 import { parseFrontmatter } from "@/lib/scan";
 import { toggleTaskCheckbox } from "@/lib/checklist";
+import { taskRelatives, doneCount } from "@/lib/taskHierarchy";
+import { STATUS_STYLES } from "@/lib/taskStyles";
+import type { Task } from "@/lib/tasks";
+import { useTasks } from "@/hooks/useTasks";
 import type { ViewSettings } from "@/lib/storage";
 
 interface Props {
@@ -18,6 +24,9 @@ interface Props {
   reloadSignal: number;
   onOpenFull: (path: string) => void;
   onNavigate: (absolutePath: string) => void;
+  // Focus the detail pane on another task (a parent or subtask). Falls back to
+  // opening it as a document when not provided.
+  onSelectTask?: (absolutePath: string) => void;
   // A checkbox toggle wrote the file; let the list refresh its progress.
   onChanged: () => void;
   onClose: () => void;
@@ -41,6 +50,7 @@ export function TaskDetailPanel({
   reloadSignal,
   onOpenFull,
   onNavigate,
+  onSelectTask,
   onChanged,
   onClose,
 }: Props) {
@@ -48,6 +58,10 @@ export function TaskDetailPanel({
   const [error, setError] = useState<string | undefined>();
   const [loading, setLoading] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const { tasks } = useTasks(rootPath, reloadSignal);
+  const { parent, children } = taskRelatives(tasks, path);
+  const goToTask = onSelectTask ?? onNavigate;
 
   useEffect(() => {
     let cancelled = false;
@@ -124,25 +138,83 @@ export function TaskDetailPanel({
           </Button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-4" data-slot="task-detail-body">
         {loading && !loaded ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : error ? (
           <p className="text-sm text-destructive">{error}</p>
         ) : loaded ? (
-          <MarkdownViewer
-            content={loaded.body}
-            fontFamily={viewSettings.fontFamily}
-            fontSize={viewSettings.fontSize}
-            codeThemeLight={viewSettings.codeThemeLight}
-            codeThemeDark={viewSettings.codeThemeDark}
-            currentFilePath={path}
-            rootPath={rootPath}
-            onNavigate={onNavigate}
-            onToggleTask={handleToggle}
-          />
+          <>
+            {parent && <ParentLink parent={parent} onOpen={goToTask} />}
+            {children.length > 0 && <SubtasksSection children={children} onOpen={goToTask} />}
+            <MarkdownViewer
+              content={loaded.body}
+              fontFamily={viewSettings.fontFamily}
+              fontSize={viewSettings.fontSize}
+              codeThemeLight={viewSettings.codeThemeLight}
+              codeThemeDark={viewSettings.codeThemeDark}
+              currentFilePath={path}
+              rootPath={rootPath}
+              onNavigate={onNavigate}
+              onToggleTask={handleToggle}
+            />
+          </>
         ) : null}
       </div>
     </div>
+  );
+}
+
+function taskLabel(task: Task): string {
+  return task.title?.trim() ? task.title : task.id;
+}
+
+function ParentLink({ parent, onOpen }: { parent: Task; onOpen: (path: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(parent.path)}
+      className="mb-3 flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+      title={`Parent task ${parent.id}`}
+    >
+      <ChevronUp className="size-3.5 shrink-0" />
+      <span className="truncate">{taskLabel(parent)}</span>
+    </button>
+  );
+}
+
+function SubtasksSection({
+  children,
+  onOpen,
+}: {
+  children: Task[];
+  onOpen: (path: string) => void;
+}) {
+  return (
+    <section className="mb-4" data-slot="subtasks">
+      <h3 className="mb-1.5 flex items-center gap-2 px-1 text-xs font-medium text-muted-foreground">
+        Subtasks
+        <span className="tabular-nums">
+          {doneCount(children)}/{children.length}
+        </span>
+      </h3>
+      <ul className="flex flex-col gap-1">
+        {children.map((child) => (
+          <li key={child.path}>
+            <button
+              type="button"
+              onClick={() => onOpen(child.path)}
+              className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-accent"
+              title={child.id}
+            >
+              <Badge className={cn("shrink-0 border-transparent", STATUS_STYLES[child.status])}>
+                {child.status}
+              </Badge>
+              <span className="truncate">{taskLabel(child)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
