@@ -32,6 +32,10 @@ pub struct WriteTaskParams {
     pub labels: Option<Vec<String>>,
     /// Ids of tasks this one depends on, e.g. ["task-2"].
     pub dependencies: Option<Vec<String>>,
+    /// Id of the task this one nests under, e.g. "task-4". When set, the new
+    /// task gets a dotted child id ("task-4.1") instead of the next
+    /// top-level id, and the parent must already exist.
+    pub parent: Option<String>,
     /// Workspace slug (see list_workspaces). Omit to use the workspace
     /// resolved from the current project; when none resolves, the write is
     /// refused instead of landing in the shared user workspace.
@@ -136,6 +140,7 @@ impl DocsServer {
                 labels: p.labels.clone().unwrap_or_default(),
                 dependencies: p.dependencies.clone().unwrap_or_default(),
                 reporter: reporter.as_deref(),
+                parent: p.parent.as_deref(),
             };
             let written = write_task_core(&ws.root, &task).await?;
             Ok::<_, CoreError>((ws, written))

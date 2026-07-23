@@ -64,6 +64,15 @@ pub struct TaskSummary {
     pub labels: Vec<String>,
     pub dependencies: Vec<String>,
     pub priority: Option<String>,
+    /// Id of the parent task, e.g. "task-4" for child "task-4.1". The single
+    /// source of truth for the hierarchy; read from frontmatter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_task_id: Option<String>,
+    /// Ids of direct children, in id order. Derived at read time from every
+    /// other task's `parent_task_id`; never persisted to this task's own
+    /// frontmatter (see Backlog.md's `attachSubtaskSummaries`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub subtasks: Vec<String>,
     pub created_date: Option<String>,
     pub updated_date: Option<String>,
     pub rel_path: String,
@@ -81,6 +90,10 @@ pub struct NewTask<'a> {
     pub labels: Vec<String>,
     pub dependencies: Vec<String>,
     pub reporter: Option<&'a str>,
+    /// Id of the task this one nests under, e.g. "task-4". When set, the
+    /// written task gets a dotted child id ("task-4.1") instead of the next
+    /// top-level id.
+    pub parent: Option<&'a str>,
 }
 
 const MAX_TITLE_FILE_CHARS: usize = 60;
@@ -139,6 +152,9 @@ fn render_task(
     fm.push(format!("created_date: '{today}'"));
     fm.push(yaml_list("labels", &task.labels)?);
     fm.push(yaml_list("dependencies", &task.dependencies)?);
+    if let Some(parent_id) = task.parent {
+        fm.push(yaml_line("parent_task_id", parent_id)?);
+    }
     if let Some(priority) = task.priority {
         fm.push(yaml_line("priority", priority)?);
     }
@@ -184,6 +200,8 @@ fn parse_task(path: &Path) -> Option<TaskSummary> {
         labels: list("labels"),
         dependencies: list("dependencies"),
         priority: text("priority"),
+        parent_task_id: text("parent_task_id"),
+        subtasks: Vec::new(),
         created_date: text("created_date"),
         updated_date: text("updated_date"),
         rel_path: format!("{TASKS_DIR}/{}", path.file_name()?.to_string_lossy()),
@@ -198,24 +216,84 @@ fn all_tasks(root: &Path) -> Vec<TaskSummary> {
         .flatten()
         .filter_map(|entry| parse_task(&entry.path()))
         .collect();
-    tasks.sort_by_key(|a| task_ordinal(&a.id));
+    tasks.sort_by_key(|a| task_id_path(&a.id));
+    attach_derived_subtasks(tasks)
+}
+
+/// Fills each task's `subtasks` from every other task's `parent_task_id`.
+/// `tasks` must already be sorted by id so each parent's children come out
+/// in id order; this never writes back to disk (see `TaskSummary::subtasks`).
+fn attach_derived_subtasks(mut tasks: Vec<TaskSummary>) -> Vec<TaskSummary> {
+    let mut children_by_parent: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    for task in &tasks {
+        if let Some(parent_id) = &task.parent_task_id {
+            children_by_parent
+                .entry(parent_id.clone())
+                .or_default()
+                .push(task.id.clone());
+        }
+    }
+    for task in &mut tasks {
+        if let Some(children) = children_by_parent.remove(&task.id) {
+            task.subtasks = children;
+        }
+    }
     tasks
 }
 
-fn task_ordinal(id: &str) -> u64 {
-    id.rsplit('-')
-        .next()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0)
+/// Parses a (possibly dotted) task id into its numeric path, e.g.
+/// "task-4.1" -> [4, 1]. Mirrors Backlog.md's `parseTaskId`: non-numeric
+/// segments fall back to 0 rather than failing, since ids are file-derived
+/// input, not something we can reject mid-sort.
+fn task_id_path(id: &str) -> Vec<u64> {
+    id.strip_prefix("task-")
+        .unwrap_or(id)
+        .split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// The top-level ordinal ("task-3" -> Some(3)), or None for a dotted child
+/// id ("task-3.1"). Used to compute the next flat `task-N` id without ever
+/// colliding with subtask ids.
+fn top_level_task_ordinal(id: &str) -> Option<u64> {
+    match task_id_path(id).as_slice() {
+        [ordinal] => Some(*ordinal),
+        _ => None,
+    }
 }
 
 fn next_task_id(root: &Path) -> String {
     let max = all_tasks(root)
         .iter()
-        .map(|t| task_ordinal(&t.id))
+        .filter_map(|t| top_level_task_ordinal(&t.id))
         .max()
         .unwrap_or(0);
     format!("task-{}", max + 1)
+}
+
+/// Next dotted child id directly under `parent_id` ("task-4" -> "task-4.1",
+/// then "task-4.2"; also works when `parent_id` is itself dotted, yielding
+/// grandchildren like "task-4.1.1"). Only direct children count toward the
+/// counter, not deeper descendants.
+fn generate_next_subtask_id(root: &Path, parent_id: &str) -> String {
+    let parent_path = task_id_path(parent_id);
+    let child_depth = parent_path.len() + 1;
+    let max_child_ordinal = all_tasks(root)
+        .iter()
+        .filter_map(|t| {
+            let path = task_id_path(&t.id);
+            (path.len() == child_depth && path[..parent_path.len()] == parent_path[..])
+                .then(|| path[parent_path.len()])
+        })
+        .max()
+        .unwrap_or(0);
+    format!("{parent_id}.{}", max_child_ordinal + 1)
+}
+
+fn parent_task_exists(root: &Path, parent_id: &str) -> bool {
+    all_tasks(root).iter().any(|t| t.id == parent_id)
 }
 
 pub async fn write_task_core(root: &Path, task: &NewTask<'_>) -> Result<TaskSummary, CoreError> {
@@ -230,7 +308,19 @@ pub async fn write_task_core(root: &Path, task: &NewTask<'_>) -> Result<TaskSumm
     if let Some(p) = task.priority {
         parse_task_priority(p)?;
     }
-    let id = next_task_id(root);
+    let id = match task.parent {
+        Some(parent_id) => {
+            if !parent_task_exists(root, parent_id) {
+                return Err(CoreError::new(
+                    ErrorCode::DocNotFound,
+                    format!("parent task {parent_id:?} not found"),
+                )
+                .with_recovery("pass an existing task id as parent, e.g. \"task-3\"; see list_tasks for valid ids"));
+            }
+            generate_next_subtask_id(root, parent_id)
+        }
+        None => next_task_id(root),
+    };
     let today = Utc::now().format("%Y-%m-%d").to_string();
     let rendered = render_task(&id, task, status, &today)?;
     enforce_size_limit(rendered.len())?;
@@ -437,6 +527,211 @@ mod tests {
         assert!(done.is_empty());
         let tagged = list_tasks_core(&root, None, Some("mcp")).unwrap();
         assert_eq!(tagged.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn child_task_gets_dotted_id_and_parent_frontmatter() {
+        let root = test_dir("child");
+        let parent = write_task_core(
+            &root,
+            &NewTask {
+                title: "Parent",
+                description: "x",
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(parent.id, "task-1");
+
+        let child = write_task_core(
+            &root,
+            &NewTask {
+                title: "Child",
+                description: "x",
+                parent: Some("task-1"),
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(child.id, "task-1.1");
+        assert_eq!(child.parent_task_id.as_deref(), Some("task-1"));
+
+        let raw = std::fs::read_to_string(&child.path).unwrap();
+        assert!(raw.contains("parent_task_id: task-1"));
+        assert!(!raw.contains("subtasks:"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn second_child_increments_and_grandchild_nests_one_level_deeper() {
+        let root = test_dir("nest");
+        write_task_core(
+            &root,
+            &NewTask {
+                title: "Parent",
+                description: "x",
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let first_child = write_task_core(
+            &root,
+            &NewTask {
+                title: "First child",
+                description: "x",
+                parent: Some("task-1"),
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_child.id, "task-1.1");
+
+        let second_child = write_task_core(
+            &root,
+            &NewTask {
+                title: "Second child",
+                description: "x",
+                parent: Some("task-1"),
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(second_child.id, "task-1.2");
+
+        let grandchild = write_task_core(
+            &root,
+            &NewTask {
+                title: "Grandchild",
+                description: "x",
+                parent: Some("task-1.1"),
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(grandchild.id, "task-1.1.1");
+        assert_eq!(grandchild.parent_task_id.as_deref(), Some("task-1.1"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn subtasks_are_derived_at_read_time_and_never_persisted() {
+        let root = test_dir("derived");
+        write_task_core(
+            &root,
+            &NewTask {
+                title: "Parent",
+                description: "x",
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+        write_task_core(
+            &root,
+            &NewTask {
+                title: "First child",
+                description: "x",
+                parent: Some("task-1"),
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+        write_task_core(
+            &root,
+            &NewTask {
+                title: "Second child",
+                description: "x",
+                parent: Some("task-1"),
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let tasks = list_tasks_core(&root, None, None).unwrap();
+        let parent = tasks.iter().find(|t| t.id == "task-1").unwrap();
+        assert_eq!(parent.subtasks, vec!["task-1.1", "task-1.2"]);
+        let leaf = tasks.iter().find(|t| t.id == "task-1.2").unwrap();
+        assert!(leaf.subtasks.is_empty());
+
+        let parent_raw = std::fs::read_to_string(&parent.path).unwrap();
+        assert!(!parent_raw.contains("subtasks:"));
+        let leaf_raw = std::fs::read_to_string(&leaf.path).unwrap();
+        assert!(!leaf_raw.contains("subtasks:"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn write_with_unknown_parent_fails_with_recovery_hint() {
+        let root = test_dir("bad-parent");
+        let err = write_task_core(
+            &root,
+            &NewTask {
+                title: "Orphan",
+                description: "x",
+                parent: Some("task-99"),
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::DocNotFound);
+        let recovery = err.recovery.unwrap();
+        assert!(recovery.contains("list_tasks"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn ids_sort_numerically_with_parents_before_their_children() {
+        let root = test_dir("sort");
+        for i in 1..=10 {
+            write_task_core(
+                &root,
+                &NewTask {
+                    title: &format!("Task {i}"),
+                    description: "x",
+                    ..NewTask::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+        write_task_core(
+            &root,
+            &NewTask {
+                title: "Child of two",
+                description: "x",
+                parent: Some("task-2"),
+                ..NewTask::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let ids: Vec<String> = list_tasks_core(&root, None, None)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        let pos_2 = ids.iter().position(|id| id == "task-2").unwrap();
+        let pos_10 = ids.iter().position(|id| id == "task-10").unwrap();
+        assert!(pos_2 < pos_10, "task-2 should sort before task-10: {ids:?}");
+
+        let pos_parent = ids.iter().position(|id| id == "task-2").unwrap();
+        let pos_child = ids.iter().position(|id| id == "task-2.1").unwrap();
+        assert!(
+            pos_parent < pos_child,
+            "task-2 should sort before task-2.1: {ids:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
