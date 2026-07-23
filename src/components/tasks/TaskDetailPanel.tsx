@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { ChevronUp, Maximize2, X } from "lucide-react";
 
@@ -8,7 +9,9 @@ import { Button } from "@/components/ui/button";
 import { MarkdownViewer } from "@/components/viewer/MarkdownViewer";
 import { TaskHeader } from "@/components/document/TaskHeader";
 import { parseFrontmatter } from "@/lib/scan";
-import { toggleTaskCheckbox } from "@/lib/checklist";
+import { linkifyCheckbox, taskCheckboxText, toggleTaskCheckbox } from "@/lib/checklist";
+import { isTask } from "@/lib/taskDoc";
+import { relativeHref, workspaceRelative } from "@/lib/docLink";
 import { taskRelatives, doneCount } from "@/lib/taskHierarchy";
 import { STATUS_STYLES } from "@/lib/taskStyles";
 import type { Task } from "@/lib/tasks";
@@ -103,6 +106,36 @@ export function TaskDetailPanel({
     [path, onChanged]
   );
 
+  // Promote a checklist item into a subtask: create a child task (parented to
+  // this doc's task when it is one) and replace the item with a link to it.
+  const handleConvert = useCallback(
+    async (index: number) => {
+      if (!rootPath) return;
+      try {
+        const raw = await readTextFile(path);
+        const title = taskCheckboxText(raw, index);
+        if (!title) return;
+        const { data } = parseFrontmatter(raw);
+        const parent =
+          isTask(data, path) && typeof data.id === "string" ? data.id : undefined;
+        const created = await invoke<Task>("write_task", {
+          workspace: rootPath,
+          title,
+          parent,
+        });
+        const href = relativeHref(workspaceRelative(rootPath, path), created.relPath);
+        const linked = linkifyCheckbox(raw, index, href, title);
+        if (linked === null) return;
+        await writeTextFile(path, linked);
+        setReloadKey((k) => k + 1);
+        onChanged();
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [path, rootPath, onChanged]
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col" data-slot="task-detail">
       <div className="flex shrink-0 items-start justify-between gap-3 border-b px-4 py-3">
@@ -157,6 +190,7 @@ export function TaskDetailPanel({
               rootPath={rootPath}
               onNavigate={onNavigate}
               onToggleTask={handleToggle}
+              onConvertTask={handleConvert}
             />
           </>
         ) : null}

@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
+import { ListPlus } from "lucide-react";
 import ReactMarkdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -120,6 +121,9 @@ interface Props {
   rootPath?: string;
   onNavigate?: (absolutePath: string) => void;
   onToggleTask?: (index: number) => void;
+  // When provided, each interactive checkbox gets a control that promotes the
+  // item into a subtask. Only the task detail pane wires this today.
+  onConvertTask?: (index: number) => void;
 }
 
 const familyClass: Record<FontFamily, string> = {
@@ -144,21 +148,43 @@ const proseClass = cn(
 function TaskCheckbox({
   node,
   onToggleTask,
+  onConvertTask,
   ...rest
 }: React.InputHTMLAttributes<HTMLInputElement> &
-  ExtraProps & { onToggleTask?: (index: number) => void }) {
+  ExtraProps & {
+    onToggleTask?: (index: number) => void;
+    onConvertTask?: (index: number) => void;
+  }) {
   const index = node?.properties?.dataTaskIndex;
-  if (typeof index === "number" && onToggleTask) {
-    return (
-      <input
-        type="checkbox"
-        checked={rest.checked === true}
-        onChange={() => onToggleTask(index)}
-        className="cursor-pointer"
-      />
-    );
-  }
-  return <input {...rest} />;
+  if (typeof index !== "number") return <input {...rest} />;
+
+  const box = onToggleTask ? (
+    <input
+      type="checkbox"
+      checked={rest.checked === true}
+      onChange={() => onToggleTask(index)}
+      className="cursor-pointer"
+    />
+  ) : (
+    <input {...rest} />
+  );
+
+  if (!onConvertTask) return box;
+
+  return (
+    <>
+      {box}
+      <button
+        type="button"
+        onClick={() => onConvertTask(index)}
+        title="Convert to subtask"
+        aria-label="Convert to subtask"
+        className="ml-1 inline-flex align-middle text-muted-foreground/50 hover:text-foreground"
+      >
+        <ListPlus className="size-3.5" />
+      </button>
+    </>
+  );
 }
 
 function useShikiPlugin(
@@ -267,6 +293,7 @@ export function MarkdownViewer({
   rootPath,
   onNavigate,
   onToggleTask,
+  onConvertTask,
 }: Props) {
   const webRoot = useWebRoot(rootPath);
   const shikiPlugin = useShikiPlugin(codeThemeLight, codeThemeDark);
@@ -281,11 +308,11 @@ export function MarkdownViewer({
         <MarkdownLink {...props} ctx={ctx} onNavigate={onNavigate} />
       ),
       input: (props: React.InputHTMLAttributes<HTMLInputElement> & ExtraProps) => (
-        <TaskCheckbox {...props} onToggleTask={onToggleTask} />
+        <TaskCheckbox {...props} onToggleTask={onToggleTask} onConvertTask={onConvertTask} />
       ),
       pre: MarkdownCodeBlock,
     };
-  }, [currentFilePath, webRoot, onNavigate, onToggleTask]);
+  }, [currentFilePath, webRoot, onNavigate, onToggleTask, onConvertTask]);
 
   const rehypePlugins = useMemo<Pluggable[]>(
     () =>

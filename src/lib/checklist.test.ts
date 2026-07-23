@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toggleTaskCheckbox } from "./checklist";
+import { linkifyCheckbox, taskCheckboxText, toggleTaskCheckbox } from "./checklist";
 
 describe("toggleTaskCheckbox", () => {
   it("checks an unchecked item and unchecks a checked one", () => {
@@ -42,5 +42,42 @@ describe("toggleTaskCheckbox", () => {
     expect(toggleTaskCheckbox("- [ ] see [x] in text\n", 0)).toBe(
       "- [x] see [x] in text\n"
     );
+  });
+});
+
+describe("taskCheckboxText", () => {
+  it("returns the Nth item text without marker or box", () => {
+    const src = "- [ ] first item\n- [x] second item\n";
+    expect(taskCheckboxText(src, 0)).toBe("first item");
+    expect(taskCheckboxText(src, 1)).toBe("second item");
+  });
+
+  it("ignores frontmatter and fenced code when counting", () => {
+    const src = "---\ntitle: T\n---\n\n```\n- [ ] fake\n```\n\n- [ ] real one\n";
+    expect(taskCheckboxText(src, 0)).toBe("real one");
+  });
+
+  it("returns null when there is no Nth checkbox", () => {
+    expect(taskCheckboxText("- [ ] only\n", 1)).toBeNull();
+  });
+});
+
+describe("linkifyCheckbox", () => {
+  it("replaces the item with a link, preserving indent and marker", () => {
+    const src = "  - [ ] make it a task\n";
+    expect(linkifyCheckbox(src, 0, "tasks/task-1.1 - Make.md", "make it a task")).toBe(
+      "  - [make it a task](<tasks/task-1.1 - Make.md>)\n"
+    );
+  });
+
+  it("targets only the Nth checkbox", () => {
+    const src = "- [ ] keep\n- [ ] convert\n";
+    expect(linkifyCheckbox(src, 1, "tasks/t.md", "convert")).toBe(
+      "- [ ] keep\n- [convert](<tasks/t.md>)\n"
+    );
+  });
+
+  it("returns null when there is no Nth checkbox", () => {
+    expect(linkifyCheckbox("- [ ] only\n", 3, "x.md", "x")).toBeNull();
   });
 });

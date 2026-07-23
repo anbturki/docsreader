@@ -12,7 +12,9 @@ use docsreader_core::scan::{run_scan, ScanProgress, ScanProgressSink, ScanResult
 use docsreader_core::search::{
     search_roots, ContentQuery, ContentSearchResult, SearchAbort, SearchScope,
 };
-use docsreader_core::tasks::{list_tasks_core, set_task_status_core, TaskSummary};
+use docsreader_core::tasks::{
+    list_tasks_core, set_task_status_core, write_task_core, NewTask, TaskSummary,
+};
 use docsreader_core::workspace::init::{convert_workspace_core, InitializedWorkspace};
 use docsreader_core::workspace::registry::{
     default_registry_path, live_workspaces, load_registry, WorkspaceEntry,
@@ -174,6 +176,26 @@ pub async fn set_task_status(
     status: String,
 ) -> Result<TaskSummary, String> {
     set_task_status_core(Path::new(&workspace), &id, &status)
+        .await
+        .map_err(|e| e.message)
+}
+
+#[tauri::command]
+pub async fn write_task(
+    workspace: String,
+    title: String,
+    description: Option<String>,
+    parent: Option<String>,
+) -> Result<TaskSummary, String> {
+    let description = description.unwrap_or_default();
+    let task = NewTask {
+        title: &title,
+        description: &description,
+        parent: parent.as_deref(),
+        reporter: Some("docsreader-app"),
+        ..NewTask::default()
+    };
+    write_task_core(Path::new(&workspace), &task)
         .await
         .map_err(|e| e.message)
 }

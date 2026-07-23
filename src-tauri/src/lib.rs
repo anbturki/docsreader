@@ -46,6 +46,7 @@ pub fn run() {
             tauri_api::git_show_head,
             tauri_api::list_tasks,
             tauri_api::set_task_status,
+            tauri_api::write_task,
             open_with::take_opened_paths
         ])
         .build(tauri::generate_context!())
