@@ -61,6 +61,7 @@ Needs `docsreader-mcp` on your PATH and `jq`. Full setup in the [plugin README](
 | **Full-text search** | Search names, tags, and the text inside documents, from the toolbar's search or the magnifier in the sidebar header; narrow to files, contents, or tags |
 | **Open with** | Double-click a `.md` in Finder or "Open With DocsReader" to jump straight to a file or folder |
 | **Tasks board or list** | Tasks open full-window as a board of To Do / In Progress / Done columns, or as grouped rows; switch from the toolbar, drag a card to change its status, and see acceptance-criteria progress, all consistent with the MCP |
+| **Organize** | Nest a doc under a `parent` in the tree, group `/`-delimited tags, and nest subtasks under a parent task - hierarchy that lives in the markdown and folders, not a database |
 | **Agent-aware** | Open docs reload live as agents write; on-disk changes surface a diff; git status shows in the tree |
 | **Quiet and local** | Minimal chrome, no telemetry, signed updates, notarized on macOS |
 
