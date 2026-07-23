@@ -8,6 +8,9 @@ export interface MarkdownFile {
   relPath: string;
   title?: string;
   tags: string[];
+  // Explicit parent doc (slug or workspace-relative path) from frontmatter;
+  // when set, the tree nests this doc under that parent instead of its folder.
+  parent?: string;
   modified?: number;
   size: number;
   links?: string[];

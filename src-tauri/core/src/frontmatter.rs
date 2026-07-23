@@ -2,6 +2,7 @@
 pub(crate) struct DocMeta {
     pub title: Option<String>,
     pub tags: Vec<String>,
+    pub parent: Option<String>,
 }
 
 pub(crate) fn split_frontmatter(content: &str) -> (Option<&str>, &str) {
@@ -44,6 +45,7 @@ pub(crate) fn parse_doc_meta(fm: &str) -> DocMeta {
             .get(serde_yaml::Value::String("tags".into()))
             .map(parse_tags)
             .unwrap_or_default(),
+        parent: yaml_str(map, "parent"),
     }
 }
 
@@ -114,6 +116,17 @@ mod tests {
         let meta = parse_doc_meta(fm.unwrap());
         assert_eq!(meta.title.as_deref(), Some("X"));
         assert_eq!(meta.tags, vec!["a".to_string()]);
+        assert_eq!(meta.parent, None);
+    }
+
+    #[test]
+    fn parses_parent_field() {
+        let meta = parse_doc_meta("title: Child\nparent: research/plan.md");
+        assert_eq!(meta.title.as_deref(), Some("Child"));
+        assert_eq!(meta.parent.as_deref(), Some("research/plan.md"));
+
+        let no_parent = parse_doc_meta("title: Orphan");
+        assert_eq!(no_parent.parent, None);
     }
 
     #[test]

@@ -37,6 +37,10 @@ pub struct MarkdownFile {
     pub rel_path: String,
     pub title: Option<String>,
     pub tags: Vec<String>,
+    // Explicit parent doc (slug or workspace-relative path) from frontmatter,
+    // letting the tree place a doc under a parent that differs from its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub modified: Option<u64>,
     pub size: u64,
     // Workspace-relative markdown files this doc links to. Extracted from
@@ -90,11 +94,21 @@ pub(crate) fn relative_path(root: &Path, path: &Path) -> String {
         .to_string()
 }
 
-pub(crate) fn parse_meta(content: &str) -> (Option<String>, Vec<String>) {
+pub(crate) struct ParsedMeta {
+    pub title: Option<String>,
+    pub tags: Vec<String>,
+    pub parent: Option<String>,
+}
+
+pub(crate) fn parse_meta(content: &str) -> ParsedMeta {
     let (fm, _) = split_frontmatter(content);
     let meta = fm.map(parse_doc_meta).unwrap_or_default();
     let title = meta.title.or_else(|| extract_first_heading(content));
-    (title, meta.tags)
+    ParsedMeta {
+        title,
+        tags: meta.tags,
+        parent: meta.parent,
+    }
 }
 
 const SKIP_DIRS: &[&str] = &[
@@ -288,7 +302,7 @@ pub fn run_scan(progress: &dyn ScanProgressSink, path: String) -> Result<ScanRes
                 skipped.fetch_add(1, Ordering::Relaxed);
                 return None;
             };
-            let (title, tags) = parse_meta(&content);
+            let meta = parse_meta(&content);
 
             let rel_path = relative_path(root_path, entry.path());
 
@@ -312,8 +326,9 @@ pub fn run_scan(progress: &dyn ScanProgressSink, path: String) -> Result<ScanRes
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default(),
                 rel_path,
-                title,
-                tags,
+                title: meta.title,
+                tags: meta.tags,
+                parent: meta.parent,
                 modified,
                 size,
                 links,
@@ -452,6 +467,32 @@ mod tests {
             .find(|f| f.rel_path == "target.md")
             .unwrap();
         assert!(target.links.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_reads_parent_frontmatter() {
+        let dir = test_dir("scan_parent");
+        std::fs::write(
+            dir.join("child.md"),
+            "---\ntitle: Child\nparent: overview.md\n---\n\nBody\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("overview.md"), "# Overview\n").unwrap();
+
+        let result = run_scan(&NoopProgressSink, dir.to_string_lossy().to_string()).unwrap();
+        let child = result
+            .files
+            .iter()
+            .find(|f| f.rel_path == "child.md")
+            .unwrap();
+        assert_eq!(child.parent.as_deref(), Some("overview.md"));
+        let overview = result
+            .files
+            .iter()
+            .find(|f| f.rel_path == "overview.md")
+            .unwrap();
+        assert_eq!(overview.parent, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

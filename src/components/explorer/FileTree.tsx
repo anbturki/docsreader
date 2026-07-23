@@ -42,18 +42,74 @@ interface EntryProps extends Props {
 
 const INDENT_STEP = 12;
 const BASE_INDENT_PX = 8;
+const BRANCH_TEXT_INDENT_PX = 2;
+
+function indentPx(depth: number) {
+  return BASE_INDENT_PX + depth * INDENT_STEP;
+}
 
 function entryPadding(depth: number) {
-  return { paddingLeft: BASE_INDENT_PX + depth * INDENT_STEP };
+  return { paddingLeft: indentPx(depth) };
 }
 
 function TreeEntry(props: EntryProps) {
   return props.node.isDir ? <DirEntry {...props} /> : <FileEntry {...props} />;
 }
 
-function FileEntry({
+// A doc with no re-parented children is a plain leaf; one that other docs name
+// as their `parent` renders as an expandable branch that still opens on click.
+function FileEntry(props: EntryProps) {
+  return props.node.children.length > 0 ? <FileBranch {...props} /> : <FileLeaf {...props} />;
+}
+
+function FileLeaf(props: EntryProps) {
+  return (
+    <li>
+      <FileOpenButton {...props} leftPad={indentPx(props.depth)} />
+    </li>
+  );
+}
+
+function FileBranch(props: EntryProps) {
+  const { node, rootKey, depth, isExpanded, onToggleExpanded } = props;
+  const branchKey = `${rootKey}::${node.path}`;
+  const open = isExpanded(branchKey, depth);
+
+  return (
+    <li>
+      <Collapsible open={open} onOpenChange={(next) => onToggleExpanded(branchKey, !next)}>
+        <div className="flex items-center gap-0.5" style={{ paddingLeft: indentPx(depth) }}>
+          <CollapsibleTrigger className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground">
+            <ChevronRight
+              className={cn("size-3.5 transition-transform", open && "rotate-90")}
+            />
+          </CollapsibleTrigger>
+          <FileOpenButton {...props} leftPad={BRANCH_TEXT_INDENT_PX} className="flex-1" />
+        </div>
+        <CollapsibleContent>
+          <ul>
+            {node.children.map((child) => (
+              <TreeEntry
+                key={child.path + child.name}
+                {...props}
+                node={child}
+                depth={depth + 1}
+              />
+            ))}
+          </ul>
+        </CollapsibleContent>
+      </Collapsible>
+    </li>
+  );
+}
+
+interface FileOpenButtonProps extends EntryProps {
+  leftPad: number;
+  className?: string;
+}
+
+function FileOpenButton({
   node,
-  depth,
   selectedPath,
   onSelect,
   onOpenInNewTab,
@@ -63,34 +119,34 @@ function FileEntry({
   onHide,
   gitStatusByPath,
   onShowGitDiff,
-}: EntryProps) {
+  leftPad,
+  className,
+}: FileOpenButtonProps) {
   const gitStatus = node.file
     ? gitStatusByPath?.get(node.file.relPath.replace(/\\/g, "/"))
     : undefined;
   return (
-    <li>
-      <EntryContextMenu
-        path={node.path}
-        isFile
-        onOpenInNewTab={onOpenInNewTab}
-        onOpenInOtherPane={onOpenInOtherPane}
-        pinned={isPinned(node.path)}
-        onTogglePin={onTogglePin}
-        onHide={onHide}
-        onShowGitDiff={onShowGitDiff}
+    <EntryContextMenu
+      path={node.path}
+      isFile
+      onOpenInNewTab={onOpenInNewTab}
+      onOpenInOtherPane={onOpenInOtherPane}
+      pinned={isPinned(node.path)}
+      onTogglePin={onTogglePin}
+      onHide={onHide}
+      onShowGitDiff={onShowGitDiff}
+    >
+      <button
+        {...fileOpenHandlers(node.path, onSelect, onOpenInNewTab)}
+        style={{ paddingLeft: leftPad }}
+        className={cn(SIDEBAR_ROW, "pr-2", sidebarRowState(node.path === selectedPath), className)}
+        title={node.name}
       >
-        <button
-          {...fileOpenHandlers(node.path, onSelect, onOpenInNewTab)}
-          style={entryPadding(depth)}
-          className={cn(SIDEBAR_ROW, "pr-2", sidebarRowState(node.path === selectedPath))}
-          title={node.name}
-        >
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate">{node.name}</span>
-          {gitStatus && <GitBadge kind={gitStatus} />}
-        </button>
-      </EntryContextMenu>
-    </li>
+        <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate">{node.name}</span>
+        {gitStatus && <GitBadge kind={gitStatus} />}
+      </button>
+    </EntryContextMenu>
   );
 }
 

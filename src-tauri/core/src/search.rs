@@ -254,12 +254,12 @@ fn search_file(root: &Path, path: &Path, query: &ContentQuery) -> Option<Content
     // not a result; the next scan reconciles the tree.
     let content = std::fs::read_to_string(path).ok()?;
     let (_, body) = split_frontmatter(&content);
-    let (title, tags) = parse_meta(&content);
+    let meta = parse_meta(&content);
     let rel_path = relative_path(root, path);
 
     let fields = DocFields {
-        title: title.as_deref(),
-        tags: &tags,
+        title: meta.title.as_deref(),
+        tags: &meta.tags,
         name: &rel_path,
         body,
     };
