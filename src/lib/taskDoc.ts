@@ -1,7 +1,8 @@
-import { TASK_STATUSES, type TaskStatus } from "./tasks";
+import { DONE_STATUS, TASK_STATUSES, type TaskStatus } from "./tasks";
 
 const STATUS_SET: ReadonlySet<string> = new Set(TASK_STATUSES);
-const TASK_ID = /^task-\d+$/;
+// A top-level id ("task-4") or a dotted subtask id ("task-4.1", "task-4.1.2").
+const TASK_ID = /^task-\d+(\.\d+)*$/;
 const TASKS_DIR = /(^|[/\\])tasks[/\\]/;
 
 // Task bodies delimit acceptance criteria with these HTML comments; only
@@ -42,4 +43,18 @@ export function parseAcProgress(content: string): AcProgress {
     if (item[1] !== " ") done += 1;
   }
   return { done, total };
+}
+
+// A parent task's progress unites its own acceptance criteria with its
+// children, each child weighted equally and counted complete when its status
+// is Done. A task with no children rolls up to its own criteria unchanged.
+export function rollupProgress(
+  own: AcProgress,
+  children: readonly { status: TaskStatus }[]
+): AcProgress {
+  const doneChildren = children.filter((child) => child.status === DONE_STATUS).length;
+  return {
+    done: own.done + doneChildren,
+    total: own.total + children.length,
+  };
 }

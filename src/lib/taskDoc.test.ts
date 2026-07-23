@@ -1,10 +1,15 @@
 import { describe, it, expect } from "vitest";
 
-import { isTask, parseAcProgress } from "./taskDoc";
+import { isTask, parseAcProgress, rollupProgress } from "./taskDoc";
 
 describe("isTask", () => {
   it("recognizes a task file by status + task-N id", () => {
     expect(isTask({ status: "In Progress", id: "task-14" }, "tasks/task-14.md")).toBe(true);
+  });
+
+  it("recognizes a dotted subtask id", () => {
+    expect(isTask({ status: "To Do", id: "task-4.1" }, "elsewhere/x.md")).toBe(true);
+    expect(isTask({ status: "Done", id: "task-4.1.2" }, "elsewhere/y.md")).toBe(true);
   });
 
   it("recognizes a task by status + tasks/ path even without a task-N id", () => {
@@ -96,5 +101,21 @@ describe("Smoke B2: AC-progress counting", () => {
   it("stray checkboxes outside the block are not counted", () => {
     const body = `- [x] stray\n${wrap(["- [x] a", "- [ ] b"])}\n- [ ] another stray`;
     expect(parseAcProgress(body)).toEqual({ done: 1, total: 2 });
+  });
+});
+
+describe("rollupProgress", () => {
+  it("returns own criteria unchanged when there are no children", () => {
+    expect(rollupProgress({ done: 1, total: 3 }, [])).toEqual({ done: 1, total: 3 });
+  });
+
+  it("adds each child as one unit, complete only when Done", () => {
+    const children = [{ status: "Done" as const }, { status: "In Progress" as const }];
+    expect(rollupProgress({ done: 1, total: 2 }, children)).toEqual({ done: 2, total: 4 });
+  });
+
+  it("counts children even when the parent has no criteria of its own", () => {
+    const children = [{ status: "Done" as const }, { status: "Done" as const }];
+    expect(rollupProgress({ done: 0, total: 0 }, children)).toEqual({ done: 2, total: 2 });
   });
 });
