@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight, FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { MarkdownFile } from "@/lib/scan";
+import { buildTagTree, subtreeFileCount, type TagNode } from "@/lib/tagTree";
 import { EntryContextMenu } from "./EntryContextMenu";
 import { SIDEBAR_ROW, sidebarRowState, fileOpenHandlers } from "./sidebarRow";
 
@@ -15,38 +16,30 @@ interface Props {
   onTogglePin: (path: string) => void;
 }
 
-export function TagsList({
-  files,
-  selectedPath,
-  onSelect,
-  onOpenInNewTab,
-  onOpenInOtherPane,
-  isPinned,
-  onTogglePin,
-}: Props) {
-  const groups = useMemo(() => {
-    const map = new Map<string, MarkdownFile[]>();
-    const untagged: MarkdownFile[] = [];
-    for (const f of files) {
-      if (f.tags.length === 0) {
-        untagged.push(f);
-        continue;
-      }
-      for (const tag of f.tags) {
-        const list = map.get(tag);
-        if (list) list.push(f);
-        else map.set(tag, [f]);
-      }
-    }
-    const sorted = Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
-    return { sorted, untagged };
-  }, [files]);
+interface RowHandlers {
+  selectedPath: string | undefined;
+  onSelect: (path: string) => void;
+  onOpenInNewTab: (path: string) => void;
+  onOpenInOtherPane?: (path: string) => void;
+  isPinned: (path: string) => boolean;
+  onTogglePin: (path: string) => void;
+}
 
-  if (groups.sorted.length === 0 && groups.untagged.length === 0) {
+const INDENT_STEP_PX = 12;
+const BASE_INDENT_PX = 12;
+
+function rowIndent(depth: number) {
+  return { paddingLeft: BASE_INDENT_PX + depth * INDENT_STEP_PX };
+}
+
+export function TagsList({ files, ...handlers }: Props) {
+  const tree = useMemo(() => buildTagTree(files), [files]);
+
+  if (tree.roots.length === 0 && tree.untagged.length === 0) {
     return <p className="px-4 py-6 text-sm text-muted-foreground">No files yet.</p>;
   }
 
-  if (groups.sorted.length === 0) {
+  if (tree.roots.length === 0) {
     return (
       <p className="px-4 py-6 text-sm text-muted-foreground">
         No tags found. Add YAML frontmatter with a tags field.
@@ -56,102 +49,116 @@ export function TagsList({
 
   return (
     <div className="flex flex-col py-2">
-      {groups.sorted.map(([tag, list]) => (
-        <TagGroup
-          key={tag}
-          tag={tag}
-          files={list}
-          selectedPath={selectedPath}
-          onSelect={onSelect}
-          onOpenInNewTab={onOpenInNewTab}
-          onOpenInOtherPane={onOpenInOtherPane}
-          isPinned={isPinned}
-          onTogglePin={onTogglePin}
-        />
+      {tree.roots.map((node) => (
+        <TagGroup key={node.path} node={node} depth={0} {...handlers} />
       ))}
-      {groups.untagged.length > 0 && (
-        <TagGroup
-          tag="untagged"
-          files={groups.untagged}
-          selectedPath={selectedPath}
-          onSelect={onSelect}
-          onOpenInNewTab={onOpenInNewTab}
-          onOpenInOtherPane={onOpenInOtherPane}
-          isPinned={isPinned}
-          onTogglePin={onTogglePin}
-          defaultOpen={false}
-        />
+      {tree.untagged.length > 0 && (
+        <UntaggedGroup files={tree.untagged} {...handlers} />
       )}
     </div>
   );
 }
 
-interface GroupProps {
-  tag: string;
-  files: MarkdownFile[];
-  selectedPath: string | undefined;
-  onSelect: (path: string) => void;
-  onOpenInNewTab: (path: string) => void;
-  onOpenInOtherPane?: (path: string) => void;
-  isPinned: (path: string) => boolean;
-  onTogglePin: (path: string) => void;
-  defaultOpen?: boolean;
+interface TagGroupProps extends RowHandlers {
+  node: TagNode;
+  depth: number;
 }
 
-function TagGroup({
-  tag,
-  files,
+function TagGroup({ node, depth, ...handlers }: TagGroupProps) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section>
+      <button
+        onClick={() => setOpen((prev) => !prev)}
+        style={rowIndent(depth)}
+        className={cn(SIDEBAR_ROW, "pr-3 text-muted-foreground hover:text-foreground")}
+        aria-expanded={open}
+        title={`#${node.path}`}
+      >
+        <ChevronRight
+          className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+        />
+        <span className="truncate font-medium">#{node.segment}</span>
+        <span className="text-xs">{subtreeFileCount(node)}</span>
+      </button>
+      {open && (
+        <>
+          {node.children.map((child) => (
+            <TagGroup key={child.path} node={child} depth={depth + 1} {...handlers} />
+          ))}
+          <ul>
+            {node.files.map((file) => (
+              <TagFileRow key={file.path} file={file} depth={depth + 1} {...handlers} />
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+function UntaggedGroup({ files, ...handlers }: { files: MarkdownFile[] } & RowHandlers) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section>
+      <button
+        onClick={() => setOpen((prev) => !prev)}
+        style={rowIndent(0)}
+        className={cn(SIDEBAR_ROW, "pr-3 text-muted-foreground hover:text-foreground")}
+        aria-expanded={open}
+      >
+        <ChevronRight
+          className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+        />
+        <span className="truncate font-medium">untagged</span>
+        <span className="text-xs">{files.length}</span>
+      </button>
+      {open && (
+        <ul>
+          {files.map((file) => (
+            <TagFileRow key={file.path} file={file} depth={1} {...handlers} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+interface TagFileRowProps extends RowHandlers {
+  file: MarkdownFile;
+  depth: number;
+}
+
+function TagFileRow({
+  file,
+  depth,
   selectedPath,
   onSelect,
   onOpenInNewTab,
   onOpenInOtherPane,
   isPinned,
   onTogglePin,
-  defaultOpen = true,
-}: GroupProps) {
-  const [open, setOpen] = useState(defaultOpen);
+}: TagFileRowProps) {
   return (
-    <section>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className={cn(SIDEBAR_ROW, "px-3 text-muted-foreground hover:text-foreground")}
-        aria-expanded={open}
+    <li>
+      <EntryContextMenu
+        path={file.path}
+        isFile
+        onOpenInNewTab={onOpenInNewTab}
+        onOpenInOtherPane={onOpenInOtherPane}
+        pinned={isPinned(file.path)}
+        onTogglePin={onTogglePin}
       >
-        <ChevronRight
-          className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-        />
-        <span className="font-medium">#{tag}</span>
-        <span className="text-xs">{files.length}</span>
-      </button>
-      {open && (
-        <ul>
-          {files.map((f) => (
-            <li key={f.path}>
-              <EntryContextMenu
-                path={f.path}
-                isFile
-                onOpenInNewTab={onOpenInNewTab}
-                onOpenInOtherPane={onOpenInOtherPane}
-                pinned={isPinned(f.path)}
-                onTogglePin={onTogglePin}
-              >
-                <button
-                  {...fileOpenHandlers(f.path, onSelect, onOpenInNewTab)}
-                  className={cn(
-                    SIDEBAR_ROW,
-                    "px-3 pl-8",
-                    sidebarRowState(f.path === selectedPath)
-                  )}
-                  title={f.relPath}
-                >
-                  <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{f.title || f.name}</span>
-                </button>
-              </EntryContextMenu>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+        <button
+          {...fileOpenHandlers(file.path, onSelect, onOpenInNewTab)}
+          style={rowIndent(depth)}
+          className={cn(SIDEBAR_ROW, "pr-3", sidebarRowState(file.path === selectedPath))}
+          title={file.relPath}
+        >
+          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate">{file.title || file.name}</span>
+        </button>
+      </EntryContextMenu>
+    </li>
   );
 }
