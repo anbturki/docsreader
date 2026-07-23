@@ -68,7 +68,7 @@ Give each project its own workspace: labels group work inside a workspace, they 
 
 | Tool | What it does |
 | --- | --- |
-| `write_task` | Create a [Backlog.md](https://github.com/MrLesk/Backlog.md)-shaped task: `task-N` id, frontmatter status, a Description and an Acceptance Criteria checklist. |
+| `write_task` | Create a [Backlog.md](https://github.com/MrLesk/Backlog.md)-shaped task: `task-N` id, frontmatter status, a Description and an Acceptance Criteria checklist. Pass `parent` to nest it as a subtask - a dotted `task-N.M` id under an existing task. |
 | `list_tasks` | List tasks ordered by id; filter by status (`To Do` / `In Progress` / `Done`) or label. |
 | `set_task_status` | Move a task between `To Do` / `In Progress` / `Done` by rewriting its frontmatter. |
 | `update_task` | Edit a task by string replacement, e.g. tick a criterion by replacing `- [ ] #1 ...` with `- [x] #1 ...`, or append notes. |

@@ -89,6 +89,10 @@ already shows that slug in use.
 - `write_task {title, description, acceptance_criteria?}` creates one;
   `list_tasks {status?}` shows the board; `set_task_status {id, status}`
   moves it.
+- Nest a subtask with `write_task {title, description, parent}`: the child
+  gets a dotted id under its parent (`task-4.1`) and a `parent_task_id` in
+  frontmatter; the parent must already exist. A parent's list of children is
+  derived when tasks are read, so never write a `subtasks` field yourself.
 - `update_task {id, old_str, new_str}` edits in place: check a criterion by
   replacing `- [ ] #1 ...` with `- [x] #1 ...`, or append notes.
 - Unlike docs, tasks never move between folders; status is frontmatter-only.
