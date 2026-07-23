@@ -1,5 +1,6 @@
 import { TASK_STATUSES, type TaskStatus } from "@/lib/tasks";
 import { groupTasksByStatus } from "@/lib/taskFilter";
+import { buildTaskForest, type TaskNode } from "@/lib/taskForest";
 import type { TaskViewProps } from "./taskViewProps";
 import { TaskListGroup } from "./TaskListGroup";
 
@@ -17,7 +18,12 @@ export function TaskListView({
   collapsedStatuses = NO_COLLAPSED,
   onToggleStatus,
 }: TaskViewProps) {
-  const groups = groupTasksByStatus(tasks);
+  // A subtask nests under its parent's row instead of also standing as a
+  // top-level row, so groups are built from root tasks only; the group's
+  // status header still reflects each root's own status.
+  const roots = buildTaskForest(tasks);
+  const rootNodeByPath = new Map(roots.map((node) => [node.task.path, node]));
+  const groups = groupTasksByStatus(roots.map((node) => node.task));
 
   // A folded group that holds matches reveals itself while a query or filter is
   // active, so search results are never hidden behind the reader's choice.
@@ -32,11 +38,14 @@ export function TaskListView({
       {TASK_STATUSES.map((status) => {
         const groupTasks = groups.get(status) ?? [];
         if (groupTasks.length === 0) return null;
+        const groupNodes = groupTasks
+          .map((task) => rootNodeByPath.get(task.path))
+          .filter((node): node is TaskNode => node !== undefined);
         return (
           <TaskListGroup
             key={status}
             status={status}
-            tasks={groupTasks}
+            nodes={groupNodes}
             collapsed={isFolded(status, groupTasks.length)}
             onToggle={() => onToggleStatus?.(status)}
             progress={progress}

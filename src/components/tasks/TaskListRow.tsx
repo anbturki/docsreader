@@ -7,8 +7,13 @@ import { EntryContextMenu } from "@/components/explorer/EntryContextMenu";
 import { fileOpenHandlers, sidebarRowState } from "@/components/explorer/sidebarRow";
 import { TASK_LIST_COLUMNS } from "./taskListColumns";
 
+// Nesting indent for a subtask row, in px per depth level; applied to the
+// title cell only so the other grid columns stay aligned across rows.
+const DEPTH_INDENT_PX = 16;
+
 interface Props {
   task: Task;
+  depth: number;
   progress: AcProgress | undefined;
   selected: boolean;
   advancing: boolean;
@@ -19,6 +24,7 @@ interface Props {
 
 export function TaskListRow({
   task,
+  depth,
   progress,
   selected,
   advancing,
@@ -47,7 +53,12 @@ export function TaskListRow({
           advancing && "pointer-events-none opacity-50"
         )}
       >
-        <span className="truncate">{task.title || task.id}</span>
+        <span
+          className="truncate"
+          style={depth > 0 ? { paddingLeft: depth * DEPTH_INDENT_PX } : undefined}
+        >
+          {task.title || task.id}
+        </span>
         <LabelsCell labels={task.labels} />
         <span className="truncate text-xs text-muted-foreground">{assignee}</span>
         <span className="truncate text-xs">

@@ -1,10 +1,11 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { TASK_STATUSES, type Task, type TaskStatus } from "@/lib/tasks";
 import { groupTasksByStatus } from "@/lib/taskFilter";
 import type { AcProgress } from "@/lib/taskDoc";
+import { childProgress } from "@/lib/taskForest";
 import { STATUS_STYLES } from "@/lib/taskStyles";
 import type { TaskViewProps } from "./taskViewProps";
 import { TaskCard } from "./TaskCard";
@@ -26,6 +27,9 @@ export function TaskGroupList({
 }: TaskViewProps) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const columns = groupTasksByStatus(tasks);
+  // The board stays flat (every task is its own card); a parent card just
+  // gains a subtasks badge sourced from the current set's hierarchy.
+  const subtaskProgressById = useMemo(() => childProgress(tasks), [tasks]);
 
   const handleDrop = (status: TaskStatus) => {
     if (draggingId && onAdvance) onAdvance(draggingId, status);
@@ -49,6 +53,7 @@ export function TaskGroupList({
             collapsed={isCollapsed(status, columnTasks.length)}
             onToggle={() => onToggleStatus?.(status)}
             progress={progress}
+            subtaskProgressById={subtaskProgressById}
             selectedPath={selectedPath}
             onOpen={onOpen}
             onOpenInNewTab={onOpenInNewTab}
@@ -72,6 +77,7 @@ interface ColumnProps {
   collapsed: boolean;
   onToggle: () => void;
   progress: Map<string, AcProgress>;
+  subtaskProgressById: Map<string, AcProgress>;
   selectedPath: string | undefined;
   onOpen: (path: string) => void;
   onOpenInNewTab: (path: string) => void;
@@ -90,6 +96,7 @@ function TaskColumn({
   collapsed,
   onToggle,
   progress,
+  subtaskProgressById,
   selectedPath,
   onOpen,
   onOpenInNewTab,
@@ -145,6 +152,7 @@ function TaskColumn({
               <TaskCard
                 task={task}
                 progress={progress.get(task.path)}
+                subtaskProgress={subtaskProgressById.get(task.id)}
                 selected={task.path === selectedPath}
                 onOpen={onOpen}
                 onOpenInNewTab={onOpenInNewTab}
